@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Discord Stats</title>
+  <script src="vendor/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #1e1f22;
+      --bg2: #2b2d31;
+      --bg3: #313338;
+      --text: #f2f3f5;
+      --muted: #b5bac1;
+      --accent: #5865f2;
+      --accent2: #4752c4;
+      --ok: #23a559;
+      --border: #3f4147;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 24px 32px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg2);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    header p { margin: 0; color: var(--muted); font-size: 0.9rem; }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 32px;
+      background: var(--bg2);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 88px;
+      z-index: 9;
+    }
+    nav button {
+      background: var(--bg3);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    nav button.active, nav button:hover { background: var(--accent); border-color: var(--accent); }
+    main { padding: 24px 32px 64px; max-width: 1400px; margin: 0 auto; }
+    section { display: none; margin-bottom: 32px; }
+    section.active { display: block; }
+    h2 { font-size: 1.2rem; margin: 0 0 16px; }
+    h3 { font-size: 1rem; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
+    .grid { display: grid; gap: 12px; }
+    .g2 { grid-template-columns: repeat(2, 1fr); }
+    .g3 { grid-template-columns: repeat(3, 1fr); }
+    .g4 { grid-template-columns: repeat(4, 1fr); }
+    @media (max-width: 900px) { .g2, .g3, .g4 { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 600px) { .g2, .g3, .g4 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .kpi .val { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
+    .kpi .lbl { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    .chart-box { height: 280px; position: relative; }
+    .chart-box.sm { height: 220px; }
+    select, input[type="search"] {
+      width: 100%;
+      max-width: 520px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg3);
+      color: var(--text);
+      font-size: 0.9rem;
+      margin-bottom: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--bg2); }
+    tr:hover td { background: var(--bg3); }
+    .scroll { max-height: 520px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+    .note { color: var(--muted); font-size: 0.78rem; margin-top: 8px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--bg3); font-size: 0.75rem; }
+    .heatmap { display: grid; grid-template-columns: 40px repeat(24, 1fr); gap: 2px; font-size: 0.65rem; }
+    .heatmap .cell {
+      aspect-ratio: 1;
+      border-radius: 2px;
+      background: var(--bg3);
+      min-width: 0;
+    }
+    .heatmap .label { display: flex; align-items: center; color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+    .btn {
+      background: var(--accent);
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .btn:hover { background: var(--accent2); }
+    .highlight { color: var(--ok); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">Discord Stats</h1>
+    <p id="subtitle"></p>
+  </header>
+  <nav id="nav"></nav>
+  <main>
+    <section id="sec-overview" class="active"></section>
+    <section id="sec-timeline"></section>
+    <section id="sec-channels"></section>
+    <section id="sec-servers"></section>
+    <section id="sec-voice"></section>
+    <section id="sec-content"></section>
+    <section id="sec-activity"></section>
+  </main>
+
+  <script type="application/json" id="stats-data">/*__DATA__*/</script>
+  <script>
+    const DATA = JSON.parse(document.getElementById('stats-data').textContent);
+    const fmt = n => Number(n).toLocaleString('fr-FR');
+    const fmtD = n => Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const charts = {};
+
+    const tabs = [
+      ['overview', 'Vue d\'ensemble'],
+      ['timeline', 'Chronologie'],
+      ['channels', 'Salons'],
+      ['servers', 'Serveurs'],
+      ['voice', 'Vocal'],
+      ['content', 'Contenu'],
+      ['activity', 'Activité Discord'],
+    ];
+
+    function navInit() {
+      const nav = document.getElementById('nav');
+      tabs.forEach(([id, label], i) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (i === 0) b.classList.add('active');
+        b.onclick = () => {
+          nav.querySelectorAll('button').forEach(x => x.classList.remove('active'));
+          document.querySelectorAll('main section').forEach(x => x.classList.remove('active'));
+          b.classList.add('active');
+          const sec = document.getElementById('sec-' + id);
+          if (sec) sec.classList.add('active');
+        };
+        nav.appendChild(b);
+      });
+    }
+
+    function kpi(val, lbl) {
+      return `<div class="card kpi"><div class="val">${val}</div><div class="lbl">${lbl}</div></div>`;
+    }
+
+    function mkChart(id, cfg) {
+      if (typeof Chart === 'undefined') return;
+      if (charts[id]) charts[id].destroy();
+      const ctx = document.getElementById(id);
+      if (!ctx) return;
+      charts[id] = new Chart(ctx, cfg);
+    }
+
+    function lineChart(id, labels, data, label, fill=false) {
+      mkChart(id, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [{
+            label,
+            data,
+            borderColor: '#5865f2',
+            backgroundColor: fill ? 'rgba(88,101,242,0.15)' : 'transparent',
+            fill,
+            tension: 0.25,
+            pointRadius: labels.length > 60 ? 0 : 2,
+          }],
+        },
+        options: chartOpts(label),
+      });
+    }
+
+    function barChart(id, labels, data, label, horizontal=false) {
+      mkChart(id, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label,
+            data,
+            backgroundColor: '#5865f2',
+            borderRadius: 4,
+          }],
+        },
+        options: { ...chartOpts(label), indexAxis: horizontal ? 'y' : 'x' },
+      });
+    }
+
+    function pieChart(id, items) {
+      mkChart(id, {
+        type: 'doughnut',
+        data: {
+          labels: items.map(x => x.label),
+          datasets: [{
+            data: items.map(x => x.value),
+            backgroundColor: ['#5865f2','#23a559','#f0b232','#ed4245','#eb459e','#57f287','#fee75c','#e67e22','#3498db','#9b59b6'],
+          }],
+        },
+        options: { plugins: { legend: { position: 'right', labels: { color: '#b5bac1' } } }, maintainAspectRatio: false },
+      });
+    }
+
+    function chartOpts(yLabel) {
+      return {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: '#b5bac1', maxRotation: 45 }, grid: { color: '#3f4147' } },
+          y: { ticks: { color: '#b5bac1' }, grid: { color: '#3f4147' }, title: { display: !!yLabel, text: yLabel, color: '#b5bac1' } },
+        },
+      };
+    }
+
+    function renderHeatmap(container, data) {
+      const max = Math.max(...data.map(d => d.value), 1);
+      let html = '<div class="heatmap">';
+      html += '<div></div>';
+      for (let h = 0; h < 24; h++) html += `<div class="label" style="justify-content:center">${h}</div>`;
+      const days = ['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+      days.forEach(day => {
+        html += `<div class="label">${day}</div>`;
+        for (let h = 0; h < 24; h++) {
+          const v = data.find(d => d.day === day && d.hour === h)?.value || 0;
+          const op = v / max;
+          html += `<div class="cell" title="${day} ${h}h: ${v} msg" style="background:rgba(88,101,242,${Math.max(0.08, op)})"></div>`;
+        }
+      });
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    function tableHtml(headers, rows) {
+      return `<table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    }
+
+    function safeRender(tab, fn) {
+      try {
+        fn();
+      } catch (err) {
+        console.error(tab, err);
+        const el = document.getElementById('sec-' + tab);
+        if (el && !el.innerHTML.trim()) {
+          el.innerHTML = `<h2>Erreur</h2><div class="card"><p class="note">${esc(err.message)}</p></div>`;
+        }
+      }
+    }
+
+    function renderOverview() {
+      const o = DATA.overview, a = DATA.averages, acc = DATA.account;
+      document.getElementById('title').textContent = `Discord Stats — ${acc.display_name}`;
+      document.getElementById('subtitle').textContent =
+        `Généré le ${DATA.generated_at}${DATA.source ? ' · ' + DATA.source : ''} · ${o.first_message} → ${o.last_message} · Nitro jusqu'au ${acc.premium_until || '—'}`;
+
+      const voiceKpi = DATA.voice?.available
+        ? kpi(DATA.voice.total_fmt, 'Temps vocal')
+        : '';
+
+      const el = document.getElementById('sec-overview');
+      el.innerHTML = `
+        <h2>Indicateurs clés</h2>
+        <div class="grid g4">${[
+          kpi(fmt(o.total_messages), 'Messages'),
+          kpi(fmt(o.total_channels), 'Salons'),
+          kpi(fmt(o.total_servers_joined), 'Serveurs rejoints'),
+          kpi(fmtD(a.per_day), 'Moy. / jour'),
+          kpi(fmtD(a.per_month), 'Moy. / mois'),
+          kpi(fmtD(a.median_month), 'Médiane mensuelle'),
+          kpi(fmtD(o.avg_length), 'Car. / message'),
+          kpi(fmt(o.busiest_day_count), `Record jour (${o.busiest_day})`),
+          voiceKpi,
+        ].filter(Boolean).join('')}</div>
+
+        <div class="grid g2" style="margin-top:20px">
+          <div class="card"><h3>Messages par année</h3><div class="chart-box sm"><canvas id="c-year"></canvas></div></div>
+          <div class="card"><h3>Types de salons</h3><div class="chart-box sm"><canvas id="c-type"></canvas></div></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h3>Répartition DM vs Serveur</h3>
+          <p>Privé : <span class="highlight">${fmt(o.dm_messages)}</span> (${fmtD(o.dm_messages/o.total_messages*100)} %) ·
+          Serveur : <span class="highlight">${fmt(o.guild_messages)}</span> (${fmtD(o.guild_messages/o.total_messages*100)} %)</p>
+          <p class="note">Pièces jointes : ${fmt(o.with_attachments)} (${fmtD(o.attachment_rate_pct)} %) · Questions : ${fmt(o.questions)} · Emojis : ${fmt(o.emoji_messages)} · MAJUSCULES : ${fmt(o.all_caps_messages)}</p>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h3>Heatmap activité (jour × heure)</h3>
+          <div id="heatmap"></div>
+          <p class="note">Intensité = nombre de messages · basé sur les timestamps exportés</p>
+        </div>
+      `;
+
+      lineChart('c-year', DATA.by_year.map(x=>x.label), DATA.by_year.map(x=>x.value), 'Messages');
+      pieChart('c-type', DATA.by_type);
+      renderHeatmap(document.getElementById('heatmap'), DATA.heatmap);
+    }
+
+    function renderTimeline() {
+      const a = DATA.averages;
+      const el = document.getElementById('sec-timeline');
+      el.innerHTML = `
+        <h2>Chronologie complète</h2>
+        <div class="card"><h3>Messages par mois (${a.months_with_activity} mois)</h3><div class="chart-box"><canvas id="c-month"></canvas></div></div>
+        <div class="grid g2" style="margin-top:16px">
+          <div class="card"><h3>Par heure</h3><div class="chart-box sm"><canvas id="c-hour"></canvas></div></div>
+          <div class="card"><h3>Par jour de semaine</h3><div class="chart-box sm"><canvas id="c-wd"></canvas></div></div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <h3>Croissance annuelle</h3>
+          <div class="scroll">${tableHtml(['Année','Messages','Croissance vs année préc.'],
+            DATA.yearly_growth.map(y=>[y.label, fmt(y.value), y.growth_pct!=null?fmtD(y.growth_pct)+' %':'—']))}</div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <h3>Détail mensuel</h3>
+          <div class="scroll">${tableHtml(['Mois','Messages','Moy./jour','Écart vs moy.'],
+            [...DATA.by_month_all].reverse().map(m=>[m.label, fmt(m.value), fmtD(m.avg_per_day), (m.vs_monthly_avg>0?'+':'')+fmtD(m.vs_monthly_avg)]))}</div>
+        </div>
+      `;
+      lineChart('c-month', DATA.by_month_all.map(x=>x.label), DATA.by_month_all.map(x=>x.value), 'Messages', true);
+      barChart('c-hour', DATA.by_hour.map(x=>x.label), DATA.by_hour.map(x=>x.value), 'Messages', true);
+      barChart('c-wd', DATA.by_weekday.map(x=>x.label), DATA.by_weekday.map(x=>x.value), 'Messages');
+    }
+
+    let channelCharts = {};
+
+    function destroyChannelCharts() {
+      Object.values(channelCharts).forEach(c => c.destroy());
+      channelCharts = {};
+    }
+
+    function renderChannelExplorer(id) {
+      const ch = DATA.top_channels.find(c => c.id === id) || DATA.top_channels[0];
+      if (!ch) return;
+      localStorage.setItem('discordDashChannel', ch.id);
+
+      document.getElementById('ch-meta').innerHTML = `
+        <span class="pill">${ch.type}</span>
+        <strong style="margin-left:8px">${ch.name}</strong>
+        · ${fmt(ch.messages)} msg (${fmtD(ch.share_pct)} %)
+        · ${ch.period}
+        · Moy. ${fmtD(ch.avg_per_month)}/mois · ${fmtD(ch.avg_per_day)}/jour
+      `;
+
+      destroyChannelCharts();
+      const mk = (cid, cfg) => {
+        if (typeof Chart === 'undefined') return;
+        const node = document.getElementById(cid);
+        if (!node) return;
+        channelCharts[cid] = new Chart(node, cfg);
+      };
+
+      mk('ch-month', { type:'line', data:{ labels:ch.by_month.map(x=>x.label), datasets:[{ data:ch.by_month.map(x=>x.value), borderColor:'#5865f2', backgroundColor:'rgba(88,101,242,0.15)', fill:true, tension:0.25, pointRadius: ch.by_month.length>40?0:2 }] }, options: chartOpts('Messages') });
+      mk('ch-year', { type:'bar', data:{ labels:ch.by_year.map(x=>x.label), datasets:[{ data:ch.by_year.map(x=>x.value), backgroundColor:'#5865f2' }] }, options: chartOpts('Messages') });
+      mk('ch-hour', { type:'bar', data:{ labels:ch.by_hour.map(x=>x.label), datasets:[{ data:ch.by_hour.map(x=>x.value), backgroundColor:'#5865f2' }] }, options: { ...chartOpts('Messages'), indexAxis:'y' } });
+      mk('ch-wd', { type:'bar', data:{ labels:ch.by_weekday.map(x=>x.label), datasets:[{ data:ch.by_weekday.map(x=>x.value), backgroundColor:'#5865f2' }] }, options: chartOpts('Messages') });
+    }
+
+    function renderChannels() {
+      const saved = localStorage.getItem('discordDashChannel') || DATA.top_channels[0]?.id;
+      const el = document.getElementById('sec-channels');
+      el.innerHTML = `
+        <h2>Top 50 salons</h2>
+        <input type="search" id="ch-search" placeholder="Filtrer les salons…">
+        <div class="scroll" id="ch-table-wrap"></div>
+
+        <h2 style="margin-top:28px">Explorer un salon</h2>
+        <select id="ch-select"></select>
+        <div id="ch-meta" class="note" style="margin-bottom:12px"></div>
+        <div class="grid g2">
+          <div class="card"><h3>Par mois</h3><div class="chart-box sm"><canvas id="ch-month"></canvas></div></div>
+          <div class="card"><h3>Par année</h3><div class="chart-box sm"><canvas id="ch-year"></canvas></div></div>
+          <div class="card"><h3>Par heure</h3><div class="chart-box sm"><canvas id="ch-hour"></canvas></div></div>
+          <div class="card"><h3>Par jour</h3><div class="chart-box sm"><canvas id="ch-wd"></canvas></div></div>
+        </div>
+      `;
+
+      const sel = document.getElementById('ch-select');
+      DATA.top_channels.forEach((c, i) => {
+        const o = document.createElement('option');
+        o.value = c.id;
+        o.textContent = `#${i+1} · ${c.name} (${fmt(c.messages)})`;
+        sel.appendChild(o);
+      });
+      sel.value = DATA.top_channels.find(c=>c.id===saved)?.id || DATA.top_channels[0]?.id;
+      sel.onchange = () => renderChannelExplorer(sel.value);
+      renderChannelExplorer(sel.value);
+
+      function renderTable(filter='') {
+        const f = filter.toLowerCase();
+        const rows = DATA.top_channels
+          .filter(c => !f || c.name.toLowerCase().includes(f) || c.type.toLowerCase().includes(f))
+          .map(c => [c.name, c.type, fmt(c.messages), c.period, c.active_months, c.active_years, fmtD(c.avg_per_month), fmtD(c.avg_per_day), fmtD(c.share_pct)+'%']);
+        document.getElementById('ch-table-wrap').innerHTML = tableHtml(
+          ['Salon','Type','Messages','Période','Mois','Années','Moy/mois','Moy/jour','Part'], rows);
+      }
+      renderTable();
+      document.getElementById('ch-search').oninput = e => renderTable(e.target.value);
+    }
+
+    function renderServerExplorer(id) {
+      const sv = DATA.top_servers.find(s => s.id === id) || DATA.top_servers[0];
+      if (!sv) return;
+      localStorage.setItem('discordDashServer', sv.id);
+      document.getElementById('sv-meta').innerHTML = `
+        <strong>${sv.name}</strong> · ${fmt(sv.messages)} msg · ${sv.channels} salons
+        · ${sv.period} · Moy. ${fmtD(sv.avg_per_month)}/mois
+      `;
+      if (charts['sv-month']) charts['sv-month'].destroy();
+      lineChart('sv-month', sv.by_month.map(x=>x.label), sv.by_month.map(x=>x.value), 'Messages', true);
+    }
+
+    function renderServers() {
+      const saved = localStorage.getItem('discordDashServer') || DATA.top_servers[0]?.id;
+      const el = document.getElementById('sec-servers');
+      el.innerHTML = `
+        <h2>Top 50 serveurs (par messages)</h2>
+        <div class="scroll">${tableHtml(['Serveur','Messages','Salons','Période','Mois actifs','Moy/mois','Moy/jour','Part'],
+          DATA.top_servers.map(s=>[s.name, fmt(s.messages), s.channels, s.period, s.active_months, fmtD(s.avg_per_month), fmtD(s.avg_per_day), fmtD(s.share_pct)+'%']))}</div>
+
+        <h2 style="margin-top:28px">Explorer un serveur</h2>
+        <select id="sv-select"></select>
+        <div id="sv-meta" class="note" style="margin-bottom:12px"></div>
+        <div class="card"><h3>Messages par mois</h3><div class="chart-box"><canvas id="sv-month"></canvas></div></div>
+      `;
+      const sel = document.getElementById('sv-select');
+      DATA.top_servers.forEach((s, i) => {
+        const o = document.createElement('option');
+        o.value = s.id;
+        o.textContent = `#${i+1} · ${s.name} (${fmt(s.messages)})`;
+        sel.appendChild(o);
+      });
+      sel.value = DATA.top_servers.find(s=>s.id===saved)?.id || DATA.top_servers[0]?.id;
+      sel.onchange = () => renderServerExplorer(sel.value);
+      renderServerExplorer(sel.value);
+    }
+
+    function renderVoice() {
+      const v = DATA.voice;
+      const el = document.getElementById('sec-voice');
+      if (!v || !v.available) {
+        el.innerHTML = `<h2>Temps vocal</h2><div class="card"><p>Aucune donnée vocale trouvée dans le dossier Activité. Vérifie que les statistiques d'usage étaient activées dans Discord.</p></div>`;
+        return;
+      }
+
+      const saved = localStorage.getItem('discordDashVoice') || v.top_channels[0]?.id;
+      el.innerHTML = `
+        <h2>Temps en vocal</h2>
+        <p class="note">${v.note}</p>
+        <div class="grid g4" style="margin-top:12px">
+          ${kpi(v.total_fmt, 'Temps total')}
+          ${kpi(String(v.total_hours) + ' h', 'Heures (décimal)')}
+          ${kpi(fmt(v.sessions), 'Sessions vocales')}
+          ${kpi(v.avg_session_fmt, 'Durée moy. / session')}
+        </div>
+        <div class="grid g4" style="margin-top:12px">
+          ${kpi(fmt(v.joins), 'Connexions (join)')}
+          ${kpi(fmt(v.leaves), 'Déconnexions (leave)')}
+          ${kpi(fmt(v.speaking_events), 'Événements « parler »')}
+          ${kpi(fmt(v.listening_events), 'Événements « écouter »')}
+        </div>
+
+        <div class="grid g2" style="margin-top:20px">
+          <div class="card"><h3>Temps vocal par mois (heures)</h3><div class="chart-box"><canvas id="v-month"></canvas></div></div>
+          <div class="card"><h3>Temps vocal par année (heures)</h3><div class="chart-box"><canvas id="v-year"></canvas></div></div>
+        </div>
+        <div class="grid g2" style="margin-top:16px">
+          <div class="card"><h3>Par serveur / contexte</h3><div class="chart-box sm"><canvas id="v-guild"></canvas></div></div>
+          <div class="card"><h3>Par heure de déconnexion</h3><div class="chart-box sm"><canvas id="v-hour"></canvas></div></div>
+        </div>
+
+        <h2 style="margin-top:28px">Top 50 salons vocaux</h2>
+        <div class="scroll">${tableHtml(['Salon','Serveur','Temps','Sessions','Moy/session','Part'],
+          v.top_channels.map(c => [c.name, c.guild, c.duration_fmt, fmt(c.sessions), c.avg_session_fmt, fmtD(c.share_pct)+'%']))}</div>
+
+        <h2 style="margin-top:28px">Explorer un salon vocal</h2>
+        <select id="v-select"></select>
+        <div id="v-meta" class="note" style="margin-bottom:12px"></div>
+        <div class="grid g2">
+          <div class="card"><h3>Temps par mois (heures)</h3><div class="chart-box sm"><canvas id="v-ch-month"></canvas></div></div>
+          <div class="card"><h3>Infos session</h3><div id="v-ch-stats"></div></div>
+        </div>
+      `;
+
+      lineChart('v-month', v.by_month.map(x=>x.label), v.by_month.map(x=>x.hours), 'Heures', true);
+      barChart('v-year', v.by_year.map(x=>x.label), v.by_year.map(x=>x.hours), 'Heures');
+      barChart('v-guild', v.by_guild.slice(0,15).map(x=>x.label), v.by_guild.slice(0,15).map(x=>x.hours), 'Heures', true);
+      barChart('v-hour', v.by_hour.map(x=>x.label), v.by_hour.map(x=>x.minutes), 'Minutes');
+
+      const sel = document.getElementById('v-select');
+      v.top_channels.forEach((c, i) => {
+        const o = document.createElement('option');
+        o.value = c.id;
+        o.textContent = `#${i+1} · ${c.name} (${c.duration_fmt})`;
+        sel.appendChild(o);
+      });
+      sel.value = v.top_channels.find(c=>c.id===saved)?.id || v.top_channels[0]?.id;
+      sel.onchange = () => renderVoiceChannel(sel.value);
+      renderVoiceChannel(sel.value);
+    }
+
+    let voiceChannelChart = null;
+    function renderVoiceChannel(id) {
+      const ch = DATA.voice.top_channels.find(c => c.id === id);
+      if (!ch) return;
+      localStorage.setItem('discordDashVoice', ch.id);
+      document.getElementById('v-meta').innerHTML = `<strong>${ch.name}</strong> · ${ch.guild} · ${ch.duration_fmt} · ${fmt(ch.sessions)} sessions · ${fmtD(ch.share_pct)}% du temps total`;
+      document.getElementById('v-ch-stats').innerHTML = `
+        <p><span class="pill">Durée totale</span> ${ch.duration_fmt}</p>
+        <p><span class="pill">Sessions</span> ${fmt(ch.sessions)}</p>
+        <p><span class="pill">Moyenne</span> ${ch.avg_session_fmt} / session</p>
+      `;
+      if (voiceChannelChart) voiceChannelChart.destroy();
+      const ctx = document.getElementById('v-ch-month');
+      if (!ctx || typeof Chart === 'undefined') return;
+      voiceChannelChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ch.by_month.map(x=>x.label),
+          datasets: [{ label: 'Heures', data: ch.by_month.map(x=>x.hours), backgroundColor: '#5865f2', borderRadius: 4 }],
+        },
+        options: chartOpts('Heures'),
+      });
+    }
+
+    function renderContent() {
+      const el = document.getElementById('sec-content');
+      el.innerHTML = `
+        <h2>Analyse du contenu</h2>
+        <div class="grid g2">
+          <div class="card"><h3>Longueur des messages</h3><div class="chart-box sm"><canvas id="c-len"></canvas></div>
+            <p class="note">Médiane : ${fmtD(DATA.overview.median_length)} car. · Max : ${fmt(DATA.overview.max_length)} car.</p></div>
+          <div class="card"><h3>Mots fréquents</h3><div class="chart-box sm"><canvas id="c-words"></canvas></div></div>
+        </div>
+        <div class="grid g2" style="margin-top:16px">
+          <div class="card"><h3>Domaines de liens</h3><div class="scroll">${tableHtml(['Domaine','Liens'], DATA.top_domains.map(d=>[d.label, fmt(d.value)]))}</div></div>
+          <div class="card"><h3>Facturation (résumé)</h3>
+            <p>${fmt(DATA.billing.payments_count)} paiements enregistrés</p>
+            <div class="scroll">${tableHtml(['Description','Nombre'], DATA.billing.top_descriptions.map(d=>[d.label, fmt(d.value)]))}</div>
+          </div>
+        </div>
+      `;
+      barChart('c-len', DATA.length_buckets.map(x=>x.label), DATA.length_buckets.map(x=>x.value), 'Messages');
+      barChart('c-words', DATA.top_words.slice(0,12).map(x=>x.label), DATA.top_words.slice(0,12).map(x=>x.value), 'Occurrences', true);
+    }
+
+    function renderActivity() {
+      const act = DATA.activity;
+      const el = document.getElementById('sec-activity');
+      el.innerHTML = `
+        <h2>Données d'activité Discord</h2>
+        <p class="note">Échantillon de ${fmt(act.lines_analyzed)} événements (fichier modeling) — données réseau Discord, pas GPS précis.</p>
+        <div class="grid g3" style="margin-top:16px">
+          <div class="card"><h3>Clients</h3><div class="chart-box sm"><canvas id="c-browsers"></canvas></div></div>
+          <div class="card"><h3>Villes (IP)</h3><div class="chart-box sm"><canvas id="c-cities"></canvas></div></div>
+          <div class="card"><h3>Types d'événements</h3><div class="chart-box sm"><canvas id="c-events"></canvas></div></div>
+        </div>
+        <p class="note" style="margin-top:12px">Clients utilisés sur le compte : ${DATA.account.clients.join(', ')}</p>
+      `;
+      if (act.browsers.length) pieChart('c-browsers', act.browsers);
+      if (act.cities.length) barChart('c-cities', act.cities.map(x=>x.label), act.cities.map(x=>x.value), 'Événements', true);
+      if (act.event_types.length) barChart('c-events', act.event_types.map(x=>x.label), act.event_types.map(x=>x.value), 'Événements', true);
+    }
+
+    navInit();
+    safeRender('overview', renderOverview);
+    safeRender('timeline', renderTimeline);
+    safeRender('channels', renderChannels);
+    safeRender('servers', renderServers);
+    safeRender('voice', renderVoice);
+    safeRender('content', renderContent);
+    safeRender('activity', renderActivity);
+  </script>
+</body>
+</html>
